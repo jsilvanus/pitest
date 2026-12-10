@@ -1,0 +1,6 @@
+node_modules/
+.env
+*.env.local
+pitest-out/
+pitest-reports/
+coverage.json

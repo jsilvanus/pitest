@@ -1,0 +1,86 @@
+# Synthetic venue profile for T0 tests.
+# Uses RFC-5737 documentation IP range (192.0.2.x) — no real hardware.
+schemaVersion: 2
+venue: Example Church
+
+devices:
+  - id: kirkonpi
+    name: Kirkon Pi (main RPi)
+    ip: 192.0.2.10
+    type: raspberry_pi4
+  - id: operator-pc
+    name: Operator PC
+    ip: 192.0.2.20
+    type: windows_pc
+  - id: atem
+    name: ATEM Mini Extreme ISO
+    ip: 192.0.2.30
+    type: atem
+    untestable: projectors cannot be pinged
+
+services:
+  - id: pigateway
+    host: kirkonpi
+    port: 3100
+    health_path: /api/v1/health
+    openapi_path: /openapi
+    standalone: false
+    systemd_unit: pigateway.service
+
+  - id: pimatrix
+    host: kirkonpi
+    port: 3000
+    health_path: /api/v1/health
+    standalone: true
+    systemd_unit: pimatrix.service
+
+  - id: picam
+    host: kirkonpi
+    port: 3102
+    health_path: /health
+    standalone: true
+    systemd_unit: picam.service
+
+  - id: pitube
+    host: kirkonpi
+    port: 3105
+    health_path: /api/v1/health
+    standalone: false
+    systemd_unit: pitube.service
+
+  - id: pivoice
+    host: kirkonpi
+    port: 3101
+    health_path: /health
+    standalone: true
+    systemd_unit: pivoice.service
+
+chains:
+  - id: video
+    name: Video chain
+    hops:
+      - { kind: device, id: atem }
+      - { kind: service, id: pigateway }
+      - { kind: service, id: pimatrix }
+
+  - id: captions
+    name: Caption chain
+    hops:
+      - { kind: service, id: pivoice }
+      - { kind: service, id: pigateway }
+      - { kind: service, id: pitube }
+
+policy:
+  readOnlyDuringService: false
+  tts_to_speakers: never
+
+youtube:
+  captions: true
+  language: fi
+  latency: NORMAL
+  delay_seconds: 30
+  quota_ceiling: 50
+
+simulation:
+  simulatable:
+    - device: kirkonpi

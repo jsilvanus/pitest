@@ -1,0 +1,20 @@
+{
+  "name": "pitest",
+  "version": "0.1.0",
+  "description": "End-to-end test harness for the Pi production ecosystem. Reads venue-profile.yaml at runtime via VENUE_PROFILE_PATH.",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "bin": { "pitest": "./bin/pitest.mjs" },
+  "scripts": {
+    "test": "node --test 'packs/**/*.test.mjs'",
+    "test:t0": "PITEST_MAX_TIER=t0 node --test 'packs/**/*.test.mjs'",
+    "plan": "node bin/pitest.mjs plan",
+    "plan:t1": "node bin/pitest.mjs plan --tier t1",
+    "coverage": "node bin/pitest.mjs coverage",
+    "report": "node bin/pitest.mjs report"
+  },
+  "devDependencies": {
+    "yaml": "^2.9.1"
+  },
+  "license": "UNLICENSED"
+}

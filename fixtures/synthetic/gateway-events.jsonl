@@ -1,0 +1,9 @@
+{"ts":0,"type":"atem","data":{"programInput":1,"previewInput":2,"streaming":false,"recording":false}}
+{"ts":100,"type":"camera","data":{"id":"cam1","connected":true,"preset":1,"pan":0,"tilt":0,"zoom":0}}
+{"ts":200,"type":"camera","data":{"id":"cam2","connected":true,"preset":1,"pan":0,"tilt":0,"zoom":0}}
+{"ts":500,"type":"pivoice","data":{"activity":"speech","confidence":0.92,"speaker":"speaker1"}}
+{"ts":1000,"type":"transcript","data":{"text":"Hyvää huomenta seurakunta","lang":"fi","confidence":0.87,"final":true}}
+{"ts":1500,"type":"atem","data":{"programInput":2,"previewInput":3,"streaming":false,"recording":false}}
+{"ts":2000,"type":"pivoice","data":{"activity":"music","confidence":0.95}}
+{"ts":2500,"type":"amx","data":{"event":"room_mode","mode":"service"}}
+{"ts":3000,"type":"tally","data":{"cam1":"program","cam2":"preview","cam3":"off"}}
