@@ -45,11 +45,17 @@ function usage() {
   console.log(`pitest — Pi ecosystem end-to-end test harness
 
 Usage:
-  pitest plan [--tier t1]                   Show what would run (read-only)
-  pitest run --tier <t0|t1|t2|t3|t4>       Run tests (enforces policy)
-  pitest coverage [--openapi <dir>]         Show coverage gaps
-  pitest report [--format md|json|junit]    Format last run results
-  pitest record [--out <dir>] [--duration <s>]  Record service data
+  pitest plan [--tier t1]                                   Show what would run (read-only)
+  pitest run --tier <t0|t1|t2|t3|t4> [--simulator] [--simulator-profile <path>]  Run tests
+  pitest coverage [--openapi <dir>]                         Show coverage gaps
+  pitest report [--format md|json|junit]                    Format last run results
+  pitest record [--out <dir>] [--duration <s>]              Record service data
+
+Simulator mode:
+  --simulator                      Start pisim before running T0 tests
+  --simulator-profile <path>       Venue profile for simulator (default: VENUE_PROFILE_PATH)
+  PISIM_MODE=up                    Alternative way to enable simulator mode
+  PIGATEWAY_PORT / PISIM_TARGET_*  Override service URLs in simulator
 
 Environment:
   VENUE_PROFILE_PATH   Path to venue-profile.yaml (required for T1+)
@@ -106,6 +112,8 @@ async function cmdPlan({ manifest, manifestHash }) {
 async function cmdRun({ manifest, manifestHash }) {
   const tier = opt('--tier', process.env.PITEST_MAX_TIER ?? 't0');
   const maxTier = process.env.PITEST_MAX_TIER;
+  const simulatorMode = flag('--simulator') || process.env.PISIM_MODE === 'up';
+  const simulatorProfile = opt('--simulator-profile', process.env.VENUE_PROFILE_PATH);
 
   const check = checkTier(tier, { manifest, maxTier });
   if (!check.allowed) { console.error(`\n✗ pitest run blocked: ${check.reason}`); process.exit(1); }
@@ -120,14 +128,41 @@ async function cmdRun({ manifest, manifestHash }) {
     }
   }
 
+  // Start simulator if requested
+  if (simulatorMode) {
+    if (!simulatorProfile) {
+      console.error('\n✗ Simulator mode requires --simulator-profile <path> or VENUE_PROFILE_PATH');
+      process.exit(1);
+    }
+    const { startSimulator, stopSimulator } = await import('../src/pisim.mjs');
+    try {
+      await startSimulator({ profile: simulatorProfile, log: console.log });
+      // Set gateway URL to localhost for test run
+      process.env.PISIM_TARGET_PIGATEWAY = 'http://127.0.0.1:3000';
+    } catch (e) {
+      console.error(`\n✗ Failed to start simulator: ${e.message}`);
+      process.exit(1);
+    }
+    // Ensure simulator is stopped on exit
+    process.once('SIGINT', () => stopSimulator({ log: console.log }).then(() => process.exit(130)));
+    process.once('SIGTERM', () => stopSimulator({ log: console.log }).then(() => process.exit(143)));
+  }
+
   const packs = await findPacks();
   const env = {
     ...process.env,
     PITEST_MAX_TIER: tier,
     PITEST_COVERAGE_FILE: opt('--coverage-file', process.env.PITEST_COVERAGE_FILE ?? ''),
   };
-  console.log(`\nRunning ${packs.length} pack file(s) at tier ${tier}…\n`);
+  console.log(`\nRunning ${packs.length} pack file(s) at tier ${tier}${simulatorMode ? ' [simulator mode]' : ''}…\n`);
   const result = spawnSync(process.execPath, ['--test', ...packs], { stdio: 'inherit', env });
+  
+  // Clean up simulator if running
+  if (simulatorMode) {
+    const { stopSimulator } = await import('../src/pisim.mjs');
+    await stopSimulator({ log: console.log });
+  }
+  
   process.exit(result.status ?? 0);
 }
 
