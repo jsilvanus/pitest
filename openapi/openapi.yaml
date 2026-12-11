@@ -1,0 +1,50 @@
+openapi: 3.1.0
+info:
+  title: PiTest
+  description: |
+    End-to-end test harness for the Pi production ecosystem. Reads venue-profile.yaml at runtime via VENUE_PROFILE_PATH.
+
+    **This is a CLI/test tool, not an HTTP API service.**
+
+    PiTest provides:
+    - End-to-end ecosystem testing
+    - Test planning and reporting
+    - Coverage analysis
+    - Tiered test execution (t0, t1, etc.)
+    - Venue profile integration
+
+    All functionality is provided through CLI commands and test packs, not HTTP endpoints.
+  version: 0.1.0
+  contact:
+    name: Pi Ecosystem
+  x-pi-type: tool
+  x-pi-kind: test-harness
+  license:
+    name: UNLICENSED
+
+paths: {}
+
+components:
+  info:
+    description: |
+      This service is a test harness and CLI tool that does not expose an HTTP API.
+
+      Available commands:
+      - `pitest plan` - Generate test plan
+      - `pitest plan --tier t1` - Generate test plan for specific tier
+      - `pitest coverage` - Analyze test coverage
+      - `pitest report` - Generate test report
+
+      Configuration:
+      - VENUE_PROFILE_PATH: Path to venue-profile.yaml configuration file
+      - PITEST_MAX_TIER: Maximum test tier to execute (t0, t1, etc.)
+
+      Test packs are organized in the `packs/` directory with format: `packs/**/*.test.mjs`
+
+tags:
+  - name: CLI
+    description: Command-line interface
+  - name: Testing
+    description: End-to-end testing utilities
+  - name: Reporting
+    description: Test planning and reporting
