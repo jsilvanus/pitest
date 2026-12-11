@@ -1,5 +1,6 @@
 # Synthetic venue profile for T0 tests.
 # Uses RFC-5737 documentation IP range (192.0.2.x) — no real hardware.
+# Ports match the real service defaults from their .env.example files.
 schemaVersion: 2
 venue: Example Church
 
@@ -16,23 +17,32 @@ devices:
     name: ATEM Mini Extreme ISO
     ip: 192.0.2.30
     type: atem
-    untestable: projectors cannot be pinged
+    untestable: cannot be pinged; controlled only through pigateway
+  - id: projector-main
+    name: Main projector
+    ip: 192.0.2.40
+    type: projector
+    untestable: projectors are never pinged per policy
 
 services:
+  # ── Core gateway (kirkonpi) ──────────────────────────────────────────────
   - id: pigateway
     host: kirkonpi
-    port: 3100
-    health_path: /api/v1/health
-    openapi_path: /openapi
+    port: 3000
+    health_path: /health
+    openapi_path: /openapi/openapi.json
     standalone: false
     systemd_unit: pigateway.service
+    version_source: main
+    cli_commands: [status, logging]
 
   - id: pimatrix
     host: kirkonpi
-    port: 3000
+    port: 3101
     health_path: /api/v1/health
     standalone: true
     systemd_unit: pimatrix.service
+    version_source: main
 
   - id: picam
     host: kirkonpi
@@ -40,20 +50,88 @@ services:
     health_path: /health
     standalone: true
     systemd_unit: picam.service
-
-  - id: pitube
-    host: kirkonpi
-    port: 3105
-    health_path: /api/v1/health
-    standalone: false
-    systemd_unit: pitube.service
+    version_source: main
 
   - id: pivoice
     host: kirkonpi
-    port: 3101
+    port: 3106
     health_path: /health
     standalone: true
     systemd_unit: pivoice.service
+    version_source: main
+
+  - id: pisound
+    host: kirkonpi
+    port: 3105
+    health_path: /health
+    standalone: true
+    systemd_unit: pisound.service
+    version_source: main
+
+  - id: pitube
+    host: kirkonpi
+    port: 3500
+    health_path: /health
+    standalone: false
+    systemd_unit: pitube.service
+    version_source: main
+
+  - id: pitally
+    host: kirkonpi
+    port: 3107
+    health_path: /health
+    standalone: true
+    systemd_unit: pitally.service
+    version_source: main
+
+  - id: piprogram
+    host: kirkonpi
+    port: 3104
+    health_path: /health
+    standalone: true
+    systemd_unit: piprogram.service
+    version_source: main
+
+  - id: picanva
+    host: kirkonpi
+    port: 3103
+    health_path: /health
+    standalone: true
+    systemd_unit: picanva.service
+    version_source: main
+
+  # ── Operator PC ─────────────────────────────────────────────────────────
+  - id: picomposer
+    host: operator-pc
+    port: 3460
+    health_path: /health
+    standalone: true
+    systemd_unit: picomposer.service
+    version_source: main
+
+  - id: pirundown
+    host: operator-pc
+    port: 3400
+    health_path: /health
+    standalone: true
+    version_source: main
+
+  # ── Seam services ────────────────────────────────────────────────────────
+  - id: liturgos-auditor
+    host: kirkonpi
+    port: 8090
+    health_path: /health
+    standalone: true
+    systemd_unit: liturgos-auditor.service
+    version_source: package.json
+
+  - id: web-radio-relay
+    host: kirkonpi
+    port: 8080
+    health_path: /api/health
+    standalone: true
+    systemd_unit: web-radio-relay.service
+    version_source: package.json
 
 chains:
   - id: video
@@ -70,17 +148,50 @@ chains:
       - { kind: service, id: pigateway }
       - { kind: service, id: pitube }
 
+  - id: slides
+    name: Slides chain
+    hops:
+      - { kind: service, id: piprogram }
+      - { kind: service, id: pigateway }
+      - { kind: service, id: pimatrix }
+
+  - id: signage
+    name: Signage/Canva chain
+    hops:
+      - { kind: service, id: picanva }
+      - { kind: service, id: pigateway }
+      - { kind: service, id: pimatrix }
+
 policy:
   readOnlyDuringService: false
   tts_to_speakers: never
+  pigateway_restart_guard: true
 
 youtube:
   captions: true
   language: fi
   latency: NORMAL
   delay_seconds: 30
+  delay_ms_env: PITUBE_DELAY_MS
   quota_ceiling: 50
+  protected_patterns:
+    - Messiaaninen seurakunta
+    - Jumalanpalvelus
 
 simulation:
   simulatable:
     - device: kirkonpi
+
+events:
+  - atem
+  - camera
+  - pivoice
+  - pivoice-activity
+  - transcript
+  - amx
+  - tally
+  - ecosystem
+  - freed
+  - sound.music
+  - matrix
+  - rundown
