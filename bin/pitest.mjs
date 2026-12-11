@@ -6,10 +6,9 @@
  *   pitest run  --tier t0            Run tests at the given tier
  *   pitest coverage [--openapi dir]  Show coverage gaps
  *   pitest report [--format md|json|junit]  Format the last run's output
- *   pitest record                    Not yet implemented (Phase 5)
+ *   pitest record [--out dir] [--duration s]  Record gateway events + pivoice UDP
  */
 import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, resolve, dirname } from 'node:path';
 import fs from 'node:fs/promises';
@@ -19,7 +18,7 @@ import { loadManifest } from '../src/loader.mjs';
 import { checkTier, TIERS, TIER_NAMES, tierIndex } from '../src/policy.mjs';
 import { isQuietWindow, currentQuietWindow, nextQuietWindowDesc } from '../src/windows.mjs';
 import { coverageReport } from '../src/coverage.mjs';
-import { generateMarkdown, generateJSON, generateJUnit, ledgerProgress } from '../src/report.mjs';
+import { generateMarkdown, generateJSON, generateJUnit } from '../src/report.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
@@ -30,29 +29,16 @@ const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 ? args[
 const flag = (name) => args.includes(name);
 
 async function main() {
-  if (!cmd || cmd === '--help' || cmd === '-h') {
-    usage();
-    return;
-  }
+  if (!cmd || cmd === '--help' || cmd === '-h') { usage(); return; }
 
   const { manifest, hash: manifestHash } = await loadManifest();
 
-  if (cmd === 'plan') {
-    await cmdPlan({ manifest, manifestHash });
-  } else if (cmd === 'run') {
-    await cmdRun({ manifest, manifestHash });
-  } else if (cmd === 'coverage') {
-    await cmdCoverage({ manifest });
-  } else if (cmd === 'report') {
-    await cmdReport();
-  } else if (cmd === 'record') {
-    console.error('pitest record: not yet implemented (Phase 5)');
-    process.exit(1);
-  } else {
-    console.error(`Unknown command: ${cmd}`);
-    usage();
-    process.exit(1);
-  }
+  if (cmd === 'plan')          await cmdPlan({ manifest, manifestHash });
+  else if (cmd === 'run')      await cmdRun({ manifest, manifestHash });
+  else if (cmd === 'coverage') await cmdCoverage({ manifest });
+  else if (cmd === 'report')   await cmdReport();
+  else if (cmd === 'record')   await cmdRecord({ manifest, manifestHash });
+  else { console.error(`Unknown command: ${cmd}`); usage(); process.exit(1); }
 }
 
 function usage() {
@@ -63,12 +49,13 @@ Usage:
   pitest run --tier <t0|t1|t2|t3|t4>       Run tests (enforces policy)
   pitest coverage [--openapi <dir>]         Show coverage gaps
   pitest report [--format md|json|junit]    Format last run results
-  pitest record                             Record a service session (Phase 5)
+  pitest record [--out <dir>] [--duration <s>]  Record service data
 
 Environment:
   VENUE_PROFILE_PATH   Path to venue-profile.yaml (required for T1+)
   PITEST_MAX_TIER      Hard ceiling on tier (CI: t0)
   PITEST_COVERAGE_FILE Append-only JSONL file for coverage tracking
+  PIGATEWAY_API_KEY    API key for pigateway (if outside allowed-hosts LAN)
 
 Tiers:
   t0  Simulated/replay — any time, CI
@@ -84,56 +71,36 @@ async function cmdPlan({ manifest, manifestHash }) {
   const maxTier = process.env.PITEST_MAX_TIER;
 
   console.log(`\n=== pitest plan — tier: ${tier} (${TIER_NAMES[tier] ?? '?'}) ===\n`);
-
   if (manifestHash) console.log(`Manifest: ${process.env.VENUE_PROFILE_PATH} (sha256:${manifestHash})`);
   else console.log('Manifest: not loaded (VENUE_PROFILE_PATH not set; T0 only)');
 
   const now = new Date();
   const qw = currentQuietWindow(now);
-  if (qw) {
-    console.log(`\n⚠  Currently in quiet window: ${qw.label}`);
-  } else {
-    console.log(`Next quiet window: ${nextQuietWindowDesc(now)}`);
-  }
+  if (qw) console.log(`\n⚠  Currently in quiet window: ${qw.label}`);
+  else     console.log(`Next quiet window: ${nextQuietWindowDesc(now)}`);
 
   const check = checkTier(tier, { manifest, now, maxTier });
   console.log(`\nPolicy check for ${tier}: ${check.allowed ? '✓ allowed' : '✗ blocked'} — ${check.reason}`);
-  if (!check.allowed) {
-    console.log('\nNothing would run.');
-    return;
-  }
+  if (!check.allowed) { console.log('\nNothing would run.'); return; }
+  if (check.requiresHuman) console.log(`\n⚠  Human gates required: ${check.gates.join(', ')}`);
 
-  if (check.requiresHuman) {
-    console.log(`\n⚠  Human gates required: ${check.gates.join(', ')}`);
-  }
-
-  // Load all pack files so they register themselves
   const packs = await findPacks();
-  for (const p of packs) {
-    try { await import(pathToFileURL(p).href); } catch {}
-  }
+  for (const p of packs) { try { await import(pathToFileURL(p).href); } catch {} }
 
-  const { getRegistry, forTier } = await import('../src/registry.mjs');
+  const { forTier } = await import('../src/registry.mjs');
   const tests = forTier(tier);
-
-  if (tests.length === 0) {
-    console.log('\nNo tests registered for this tier.');
-    return;
-  }
+  if (tests.length === 0) { console.log('\nNo tests registered for this tier.'); return; }
 
   console.log(`\nTests that would run (${tests.length}):`);
   for (const t of tests) {
-    const tierLabel = `[${t.tier.toUpperCase()}]`;
     const human = t.needsHuman ? ' (needs human)' : '';
     const ledger = t.ledgerId ? ` ledger:${t.ledgerId}` : '';
-    console.log(`  ${tierLabel} ${t.id}${human}${ledger}`);
+    console.log(`  [${t.tier.toUpperCase()}] ${t.id}${human}${ledger}`);
     if (t.description) console.log(`       ${t.description}`);
   }
 
-  const needsManifest = tests.some((t) => tierIndex(t.tier) >= 1);
-  if (needsManifest && !manifest) {
+  if (tests.some((t) => tierIndex(t.tier) >= 1) && !manifest)
     console.log('\n⚠  Some tests require VENUE_PROFILE_PATH to be set.');
-  }
 }
 
 async function cmdRun({ manifest, manifestHash }) {
@@ -141,10 +108,7 @@ async function cmdRun({ manifest, manifestHash }) {
   const maxTier = process.env.PITEST_MAX_TIER;
 
   const check = checkTier(tier, { manifest, maxTier });
-  if (!check.allowed) {
-    console.error(`\n✗ pitest run blocked: ${check.reason}`);
-    process.exit(1);
-  }
+  if (!check.allowed) { console.error(`\n✗ pitest run blocked: ${check.reason}`); process.exit(1); }
 
   if (check.requiresHuman) {
     if (check.gates.includes('juha_present')) {
@@ -162,38 +126,27 @@ async function cmdRun({ manifest, manifestHash }) {
     PITEST_MAX_TIER: tier,
     PITEST_COVERAGE_FILE: opt('--coverage-file', process.env.PITEST_COVERAGE_FILE ?? ''),
   };
-
   console.log(`\nRunning ${packs.length} pack file(s) at tier ${tier}…\n`);
-
-  const result = spawnSync(
-    process.execPath,
-    ['--test', ...packs],
-    { stdio: 'inherit', env },
-  );
-
+  const result = spawnSync(process.execPath, ['--test', ...packs], { stdio: 'inherit', env });
   process.exit(result.status ?? 0);
 }
 
 async function cmdCoverage({ manifest }) {
   const openapiDir = opt('--openapi', null);
   const openapiDocs = {};
-
   if (openapiDir) {
     try {
-      const entries = await fs.readdir(openapiDir);
-      for (const entry of entries) {
+      for (const entry of await fs.readdir(openapiDir)) {
         if (entry.endsWith('.json')) {
-          const id = entry.replace('.json', '');
-          openapiDocs[id] = JSON.parse(await fs.readFile(join(openapiDir, entry), 'utf8'));
+          openapiDocs[entry.replace('.json', '')] = JSON.parse(
+            await fs.readFile(join(openapiDir, entry), 'utf8'),
+          );
         }
       }
-    } catch (e) {
-      console.error('Could not read openapi dir:', e.message);
-    }
+    } catch (e) { console.error('Could not read openapi dir:', e.message); }
   }
 
   const report = await coverageReport({ manifest, openapiDocs });
-
   console.log('\n=== pitest coverage report ===\n');
   console.log(`Covered: ops=${report.covered.ops} events=${report.covered.events} cli=${report.covered.cli} manifest=${report.covered.manifest}`);
   console.log(`\nGaps:`);
@@ -208,21 +161,60 @@ async function cmdCoverage({ manifest }) {
 async function cmdReport() {
   const format = opt('--format', 'md');
   const inFile = opt('--in', join(ROOT, 'pitest-out', 'results.json'));
-
-  if (!existsSync(inFile)) {
-    console.error(`No results file found at ${inFile}. Run pitest first.`);
-    process.exit(1);
-  }
-
+  if (!existsSync(inFile)) { console.error(`No results at ${inFile}.`); process.exit(1); }
   const data = JSON.parse(await fs.readFile(inFile, 'utf8'));
+  if (format === 'json')       console.log(generateJSON(data));
+  else if (format === 'junit') console.log(generateJUnit(data));
+  else                         console.log(generateMarkdown(data));
+}
 
-  if (format === 'json') {
-    console.log(generateJSON(data));
-  } else if (format === 'junit') {
-    console.log(generateJUnit(data));
-  } else {
-    console.log(generateMarkdown(data));
-  }
+async function cmdRecord({ manifest, manifestHash }) {
+  const outDir = resolve(opt('--out', 'pitest-recordings'));
+  const durationSec = Number(opt('--duration', 300));
+  const durationMs = durationSec * 1000;
+
+  // Determine gateway URL
+  const gatewayUrl =
+    process.env.PISIM_TARGET_PIGATEWAY ??
+    `http://${process.env.PIGATEWAY_HOST ?? '127.0.0.1'}:${process.env.PIGATEWAY_PORT ?? '3000'}`;
+
+  // Determine pivoice UDP port
+  const udpPort = Number(process.env.PIGATEWAY_PIVOICE_UDP_PORT ?? 3101);
+
+  console.log(`\npitest record — writing to ${outDir}/`);
+  console.log(`  Gateway:    ${gatewayUrl}`);
+  console.log(`  UDP listen: 0.0.0.0:${udpPort} (pivoice telemetry)`);
+  console.log(`  Duration:   ${durationSec}s (Ctrl-C to stop early)\n`);
+
+  await fs.mkdir(outDir, { recursive: true });
+
+  const { recordGatewayEvents, recordUdpPackets, writeManifestSnapshot } = await import('../src/recorder.mjs');
+  const controller = new AbortController();
+  process.once('SIGINT', () => { console.log('\n[record] stopping…'); controller.abort(); });
+
+  const [evCount, udpCount] = await Promise.all([
+    recordGatewayEvents({
+      gatewayUrl,
+      outFile: join(outDir, 'gateway-events.jsonl'),
+      durationMs,
+      signal: controller.signal,
+      apiKey: process.env.PIGATEWAY_API_KEY,
+      log: console.log,
+    }),
+    recordUdpPackets({
+      port: udpPort,
+      outFile: join(outDir, 'pivoice-udp.jsonl'),
+      durationMs,
+      signal: controller.signal,
+      log: console.log,
+    }),
+    writeManifestSnapshot(join(outDir, 'manifest-snapshot.json'), {
+      manifest, manifestHash,
+    }),
+  ]);
+
+  console.log(`\nDone. Wrote ${evCount} events, ${udpCount} UDP packets.`);
+  console.log(`Output: ${outDir}/`);
 }
 
 async function findPacks() {
@@ -234,7 +226,7 @@ async function findPacks() {
     for (const e of entries) {
       const full = join(dir, e.name);
       if (e.isDirectory()) await walk(full);
-      else if (e.name.endsWith('.test.mjs')) result.push(full);
+      else if (e.name.endsWith('.test.mjs') && !e.name.startsWith('_')) result.push(full);
     }
   }
   await walk(packsDir);
