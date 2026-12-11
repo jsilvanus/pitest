@@ -1,0 +1,6 @@
+{"ts":0,"activity":"silence","confidence":0.98}
+{"ts":2000,"activity":"speech","confidence":0.91,"speaker":"speaker1"}
+{"ts":4000,"activity":"speech","confidence":0.95,"speaker":"speaker1"}
+{"ts":6000,"activity":"music","confidence":0.88}
+{"ts":8000,"activity":"music","confidence":0.92}
+{"ts":10000,"activity":"silence","confidence":0.97}

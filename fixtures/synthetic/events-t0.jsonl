@@ -1,0 +1,7 @@
+{"ts":0,"type":"atem","data":{"mx":"ATEM1","me":0,"input":1}}
+{"ts":100,"type":"atem","data":{"mx":"ATEM1","me":0,"input":2}}
+{"ts":200,"type":"atem","data":{"mx":"ATEM1","me":0,"mix":true}}
+{"ts":500,"type":"pivoice-activity","data":{"activity":"speech","confidence":0.91,"speaker":"speaker1"}}
+{"ts":1000,"type":"pivoice-activity","data":{"activity":"music","confidence":0.88}}
+{"ts":1500,"type":"matrix","data":{"source":"cam1","destination":"output1"}}
+{"ts":2000,"type":"pivoice-activity","data":{"activity":"silence","confidence":0.97}}
