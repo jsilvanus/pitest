@@ -13,8 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
 import { spawn } from 'node:child_process';
 
-import { register, shouldRun } from '../../src/registry.mjs';
-import { coverage } from '../../src/coverage.mjs';
+import { register, shouldRun } from '../src/registry.mjs';
+import { coverage } from '../src/coverage.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
