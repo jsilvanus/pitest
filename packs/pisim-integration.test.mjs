@@ -15,15 +15,15 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname } from 'node:path';
-import { spawn } from 'node:child_process';
+import { startSimGateway, stopSimGateway, gatewayUrl, telemetryPort, FIXTURES_DIR } from './_sim-gateway.mjs';
 import dgram from 'node:dgram';
 
-import { register, shouldRun } from '../../src/registry.mjs';
-import { coverage } from '../../src/coverage.mjs';
+import { register, shouldRun } from '../src/registry.mjs';
+import { coverage } from '../src/coverage.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
-const FIXTURES = path.join(ROOT, 'fixtures/synthetic');
+const FIXTURES = FIXTURES_DIR;
 
 const meta = {
   id: 'pisim.integration.t0',
@@ -35,76 +35,11 @@ const meta = {
 };
 register(meta);
 
-let gatewayProcess = null;
-let eventCount = 0;
-let telemetryCount = 0;
-
-async function startGateway() {
-  return new Promise((resolve, reject) => {
-    gatewayProcess = spawn('npm', ['start'], {
-      cwd: path.resolve(ROOT, '..', 'pigateway'),
-      env: { ...process.env, PIGATEWAY_MODE: 'simulation', PORT: '3000' },
-      stdio: 'pipe',
-    });
-
-    let started = false;
-    const timeout = setTimeout(() => {
-      if (!started) {
-        gatewayProcess?.kill();
-        reject(new Error('Gateway timeout after 10s'));
-      }
-    }, 10000);
-
-    gatewayProcess.stdout?.on('data', (d) => {
-      const msg = d.toString();
-      if (msg.includes('listening') || msg.includes('pigateway listening')) {
-        started = true;
-        clearTimeout(timeout);
-        resolve();
-      }
-    });
-
-    gatewayProcess.on('error', (e) => {
-      clearTimeout(timeout);
-      reject(e);
-    });
-  });
-}
-
-async function stopGateway() {
-  return new Promise((resolve) => {
-    if (!gatewayProcess) return resolve();
-    gatewayProcess.kill('SIGTERM');
-    const timeout = setTimeout(() => {
-      gatewayProcess?.kill('SIGKILL');
-      resolve();
-    }, 3000);
-    gatewayProcess.on('exit', () => {
-      clearTimeout(timeout);
-      resolve();
-    });
-  });
-}
-
-async function waitGatewayReady(port = 3000, timeout = 5000) {
-  const start = Date.now();
-  while (Date.now() - start < timeout) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/health`, {
-        signal: AbortSignal.timeout(1000),
-      });
-      if (res.ok) return;
-    } catch {}
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  throw new Error(`Gateway did not become ready at http://127.0.0.1:${port}/health`);
-}
-
-async function replayEvents(fixtureFile, gatewayUrl = 'http://127.0.0.1:3000') {
+async function replayEvents(fixtureFile, gwUrl = null) {
   const raw = await fs.readFile(fixtureFile, 'utf8');
   const events = raw.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
 
-  const ingestUrl = `${gatewayUrl}/api/v1/sim/ingest`;
+  const ingestUrl = `${gwUrl ?? gatewayUrl()}/api/v1/sim/ingest`;
   for (const ev of events) {
     try {
       const res = await fetch(ingestUrl, {
@@ -121,7 +56,7 @@ async function replayEvents(fixtureFile, gatewayUrl = 'http://127.0.0.1:3000') {
   return events.length;
 }
 
-async function sendTelemetryPackets(fixtureFile, host = '127.0.0.1', port = 3101) {
+async function sendTelemetryPackets(fixtureFile, host = '127.0.0.1', port = telemetryPort()) {
   const raw = await fs.readFile(fixtureFile, 'utf8');
   const packets = raw.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
 
@@ -160,8 +95,7 @@ describe('pisim Integration (T0)', { skip: !shouldRun(meta) }, () => {
   before(async () => {
     // Start pigateway in simulation mode
     try {
-      await startGateway();
-      await waitGatewayReady(3000);
+      await startSimGateway();
     } catch (e) {
       console.error('[test] Gateway startup failed:', e.message);
       throw e;
@@ -169,7 +103,7 @@ describe('pisim Integration (T0)', { skip: !shouldRun(meta) }, () => {
   });
 
   after(async () => {
-    await stopGateway();
+    await stopSimGateway();
   });
 
   test('fixture files exist', async () => {
@@ -212,7 +146,7 @@ describe('pisim Integration (T0)', { skip: !shouldRun(meta) }, () => {
   });
 
   test('pigateway simulation endpoint is available', async () => {
-    const res = await fetch('http://127.0.0.1:3000/api/v1/sim/status', {
+    const res = await fetch(`${gatewayUrl()}/api/v1/sim/status`, {
       signal: AbortSignal.timeout(2000),
     });
     assert.ok(res.ok, 'simulation endpoint must be available');
@@ -256,7 +190,7 @@ describe('pisim Integration (T0)', { skip: !shouldRun(meta) }, () => {
   });
 
   test('pigateway health check passes', async () => {
-    const res = await fetch('http://127.0.0.1:3000/health', {
+    const res = await fetch(`${gatewayUrl()}/health`, {
       signal: AbortSignal.timeout(2000),
     });
     assert.ok(res.ok, 'health check must pass');

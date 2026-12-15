@@ -11,14 +11,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
-import { spawn } from 'node:child_process';
+import { startSimGateway, stopSimGateway, gatewayUrl, telemetryPort, FIXTURES_DIR } from './_sim-gateway.mjs';
 
-import { register, shouldRun } from '../../src/registry.mjs';
-import { coverage } from '../../src/coverage.mjs';
+import { register, shouldRun } from '../src/registry.mjs';
+import { coverage } from '../src/coverage.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
-const FIXTURES = path.join(ROOT, 'fixtures/synthetic');
+const FIXTURES = FIXTURES_DIR;
 
 const meta = {
   id: 'scenarios.replay.t0',
@@ -30,66 +30,12 @@ const meta = {
 };
 register(meta);
 
-let gatewayProcess = null;
-
-async function startGateway() {
-  return new Promise((resolve, reject) => {
-    gatewayProcess = spawn('npm', ['start'], {
-      cwd: path.resolve(ROOT, '..', 'pigateway'),
-      env: { ...process.env, PIGATEWAY_MODE: 'simulation', PORT: '3000' },
-      stdio: 'pipe',
-    });
-
-    let started = false;
-    const timeout = setTimeout(() => {
-      if (!started) {
-        gatewayProcess?.kill();
-        reject(new Error('Gateway timeout'));
-      }
-    }, 10000);
-
-    gatewayProcess.stdout?.on('data', (d) => {
-      if (d.toString().includes('listening')) {
-        started = true;
-        clearTimeout(timeout);
-        resolve();
-      }
-    });
-
-    gatewayProcess.on('error', reject);
-  });
-}
-
-async function stopGateway() {
-  return new Promise((resolve) => {
-    if (!gatewayProcess) return resolve();
-    gatewayProcess.kill('SIGTERM');
-    setTimeout(() => {
-      gatewayProcess?.kill('SIGKILL');
-      resolve();
-    }, 3000);
-    gatewayProcess?.once('exit', resolve);
-  });
-}
-
-async function waitGatewayReady(timeout = 5000) {
-  const start = Date.now();
-  while (Date.now() - start < timeout) {
-    try {
-      const res = await fetch('http://127.0.0.1:3000/health', { signal: AbortSignal.timeout(1000) });
-      if (res.ok) return;
-    } catch {}
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  throw new Error('Gateway not ready');
-}
-
 async function loadEventFixture() {
   const raw = await fs.readFile(path.join(FIXTURES, 'events-t0.jsonl'), 'utf8');
   return raw.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
 }
 
-async function injectEvent(event, url = 'http://127.0.0.1:3000/api/v1/sim/ingest') {
+async function injectEvent(event, url = `${gatewayUrl()}/api/v1/sim/ingest`) {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -101,12 +47,11 @@ async function injectEvent(event, url = 'http://127.0.0.1:3000/api/v1/sim/ingest
 
 describe('Replay Scenarios (T0)', { skip: !shouldRun(meta) }, () => {
   before(async () => {
-    await startGateway();
-    await waitGatewayReady();
+    await startSimGateway();
   });
 
   after(async () => {
-    await stopGateway();
+    await stopSimGateway();
   });
 
   test('ATEM video switch scenario', async () => {
