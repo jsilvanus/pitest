@@ -52,7 +52,70 @@ const LOOPBACK_HOST_VARS = [
   'PIGATEWAY_PISOUND_UDP_HOST',
   'PIGATEWAY_PIVOICE_UDP_HOST',
   'PIGATEWAY_ENCODER_HOST',
+  'PIGATEWAY_AUTH_ALLOWED_HOSTS',
+  'PIGATEWAY_AMX_ALLOWED_HOSTS',
+  'PIGATEWAY_FREED_ALLOWED_HOSTS',
+  'PIGATEWAY_PISOUND_ALLOWED_HOSTS',
+  'PIGATEWAY_PIVOICE_ALLOWED_HOSTS',
+  'PIGATEWAY_CANVA_DOWNLOAD_HOSTS',
 ];
+
+// Every *_URL / *_API_URL the gateway reads. Each one is pointed at an isolated test
+// port on 127.0.0.1. If a variable is left unset, pigateway falls back to the Pi's live
+// default (for example pisound on 3105 or pimatrix on 3101), which is what tripped the guard.
+const HTTP_URL_VARS = [
+  'PIGATEWAY_AUDITOR_URL',
+  'PIGATEWAY_PIAGENT_API_URL',
+  'PIGATEWAY_PICAM_API_URL',
+  'PIGATEWAY_PICANVA_API_URL',
+  'PIGATEWAY_PICONTROL_URL',
+  'PIGATEWAY_PIEMBED_API_URL',
+  'PIGATEWAY_PIENCODER_API_URL',
+  'PIGATEWAY_PIGRAPHICS_API_URL',
+  'PIGATEWAY_PIMATRIX_API_URL',
+  'PIGATEWAY_PINOTIFY_API_URL',
+  'PIGATEWAY_PIPERCEPTION_API_URL',
+  'PIGATEWAY_PIPOE_API_URL',
+  'PIGATEWAY_PIPROGRAM_API_URL',
+  'PIGATEWAY_PIRUNDOWN_API_URL',
+  'PIGATEWAY_PIRUNDOWN_DESIGNER_API_URL',
+  'PIGATEWAY_PISOUND_API_URL',
+  'PIGATEWAY_PISPACE_API_URL',
+  'PIGATEWAY_PISTORAGE_API_URL',
+  'PIGATEWAY_PITALLY_API_URL',
+  'PIGATEWAY_PITIMER_API_URL',
+  'PIGATEWAY_PITUBE_API_URL',
+  'PIGATEWAY_PIVOICE_API_URL',
+  'PIGATEWAY_RADIO_RELAY_API_URL',
+  'PIGATEWAY_RADIO_RELAY_PUBLIC_URL',
+  'PIGATEWAY_TRANSCRIPT_PUSH_URL',
+];
+const SCHEME_URL_VARS = [
+  { name: 'PIGATEWAY_MEDIAMTX_RTMP_URL', scheme: 'rtmp' },
+  { name: 'PIGATEWAY_MEDIAMTX_RTSP_URL', scheme: 'rtsp' },
+];
+const TCP_PORT_EXTRA_VARS = ['PIGATEWAY_CANVA_TUNNEL_PORT'];
+// Listeners that stay off when empty (config treats an empty value as off).
+const OFF_VARS = ['PIGATEWAY_UI_PORT', 'PIGATEWAY_UI_RELAY_PORT'];
+// Token halves of URL/token pairs that pigateway requires together. Placeholder values only.
+const PLACEHOLDER_TOKEN_VARS = ['PIGATEWAY_RADIO_RELAY_API_TOKEN', 'PIGATEWAY_PIVOICE_API_TOKEN'];
+
+/** Every PIGATEWAY_* name the launcher sets or switches off. Used by the env-completeness test. */
+export function coveredEnvVars() {
+  return new Set([
+    ...TCP_PORT_VARS,
+    ...TCP_PORT_EXTRA_VARS,
+    ...UDP_PORT_VARS,
+    ...LOOPBACK_HOST_VARS,
+    ...HTTP_URL_VARS,
+    ...SCHEME_URL_VARS.map((v) => v.name),
+    ...OFF_VARS,
+    ...PLACEHOLDER_TOKEN_VARS,
+    'PIGATEWAY_PORT',
+    'PIGATEWAY_MODE',
+    'PIGATEWAY_ECOSYSTEM_PROBES',
+  ]);
+}
 
 let running = null; // { child, pid, ports, url, telemetryPort }
 
@@ -92,6 +155,11 @@ async function buildEnv() {
   const ports = {};
   for (const v of TCP_PORT_VARS) ports[v] = await allocPort('tcp', taken);
   for (const v of UDP_PORT_VARS) ports[v] = await allocPort('udp', taken);
+  for (const v of TCP_PORT_EXTRA_VARS) ports[v] = await allocPort('tcp', taken);
+  const urlPorts = {};
+  for (const v of HTTP_URL_VARS) urlPorts[v] = await allocPort('tcp', taken);
+  for (const v of SCHEME_URL_VARS) urlPorts[v.name] = await allocPort('tcp', taken);
+  Object.assign(ports, urlPorts);
 
   // Clean environment: nothing from the Pi's live pigateway.env or the shell is inherited,
   // so no live hosts, tokens or forwarding targets reach the test instance.
@@ -104,6 +172,11 @@ async function buildEnv() {
   };
   for (const [k, v] of Object.entries(ports)) env[k] = String(v);
   for (const h of LOOPBACK_HOST_VARS) env[h] = '127.0.0.1';
+  for (const v of HTTP_URL_VARS) env[v] = `http://127.0.0.1:${urlPorts[v]}`;
+  for (const v of SCHEME_URL_VARS) env[v.name] = `${v.scheme}://127.0.0.1:${urlPorts[v.name]}`;
+  for (const v of OFF_VARS) env[v] = '';
+  // Paired URL/token settings must be set together. The token is a placeholder for the test instance.
+  for (const v of PLACEHOLDER_TOKEN_VARS) env[v] = 'sim-test-token';
   return { env, ports };
 }
 
@@ -164,8 +237,13 @@ export async function startSimGateway({ timeoutMs = 20000 } = {}) {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  child.stdout.resume();
-  child.stderr.resume();
+  // Keep the tail of the child's output so a startup failure says why it failed.
+  let tail = '';
+  const keep = (chunk) => {
+    tail = (tail + chunk.toString()).slice(-4000);
+  };
+  child.stdout.on('data', keep);
+  child.stderr.on('data', keep);
   const st = {
     child,
     pid: child.pid,
@@ -173,12 +251,15 @@ export async function startSimGateway({ timeoutMs = 20000 } = {}) {
     url: `http://127.0.0.1:${ports.PIGATEWAY_PORT}`,
     telemetryPort: ports.PIGATEWAY_PIVOICE_UDP_PORT,
   };
+  st.output = () => tail;
   running = st;
   try {
     await waitReady(st.url, timeoutMs);
     guardCheck(st);
   } catch (err) {
+    const out = tail.trim();
     await stopSimGateway();
+    if (out) err.message += `\n--- gateway output (tail) ---\n${out}`;
     throw err;
   }
   return st;
