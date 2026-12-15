@@ -24,6 +24,9 @@ import { coverage } from '../src/coverage.mjs';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
 const FIXTURES = FIXTURES_DIR;
+// Counters written by the helpers below and read by the tests.
+let eventCount = 0;
+let telemetryCount = 0;
 
 const meta = {
   id: 'pisim.integration.t0',

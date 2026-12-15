@@ -41,17 +41,14 @@ const UDP_PORT_VARS = [
 ];
 const LOOPBACK_HOST_VARS = [
   'PIGATEWAY_HOST',
-  'PIGATEWAY_ATEM_HOST',
   'PIGATEWAY_CAM1_HOST',
   'PIGATEWAY_CAM2_HOST',
-  'PIGATEWAY_AMX_MASTER_HOST',
   'PIGATEWAY_AMX_TCP_HOST',
   'PIGATEWAY_VIDEO_AMX_HOST',
   'PIGATEWAY_FREED_UDP_HOST',
   'PIGATEWAY_PERCEPTION_UDP_HOST',
   'PIGATEWAY_PISOUND_UDP_HOST',
   'PIGATEWAY_PIVOICE_UDP_HOST',
-  'PIGATEWAY_ENCODER_HOST',
   'PIGATEWAY_AUTH_ALLOWED_HOSTS',
   'PIGATEWAY_AMX_ALLOWED_HOSTS',
   'PIGATEWAY_FREED_ALLOWED_HOSTS',
@@ -97,6 +94,11 @@ const SCHEME_URL_VARS = [
 const TCP_PORT_EXTRA_VARS = ['PIGATEWAY_CANVA_TUNNEL_PORT'];
 // Listeners that stay off when empty (config treats an empty value as off).
 const OFF_VARS = ['PIGATEWAY_UI_PORT', 'PIGATEWAY_UI_RELAY_PORT'];
+// Setting any of these turns the real device client on instead of the simulator
+// (app.ts: simulateAtem / simulateEncoder / AMX). They must stay unset in a sim run.
+// The encoder host was the source of the live-port-80 connection: the real Monarch client
+// polls port 80 on its host.
+const SIM_UNSET_VARS = ['PIGATEWAY_ATEM_HOST', 'PIGATEWAY_ENCODER_HOST', 'PIGATEWAY_AMX_MASTER_HOST'];
 // Token halves of URL/token pairs that pigateway requires together. Placeholder values only.
 const PLACEHOLDER_TOKEN_VARS = ['PIGATEWAY_RADIO_RELAY_API_TOKEN', 'PIGATEWAY_PIVOICE_API_TOKEN'];
 
@@ -110,6 +112,7 @@ export function coveredEnvVars() {
     ...HTTP_URL_VARS,
     ...SCHEME_URL_VARS.map((v) => v.name),
     ...OFF_VARS,
+    ...SIM_UNSET_VARS,
     ...PLACEHOLDER_TOKEN_VARS,
     'PIGATEWAY_PORT',
     'PIGATEWAY_MODE',
@@ -186,6 +189,11 @@ function ssLines(args) {
     .filter(Boolean);
 }
 
+// Linux ephemeral range (net.ipv4.ip_local_port_range default). Outbound sockets use these.
+function isEphemeral(port) {
+  return port >= 32768 && port <= 60999;
+}
+
 function portOf(endpoint) {
   return Number(endpoint.slice(endpoint.lastIndexOf(':') + 1));
 }
@@ -201,20 +209,42 @@ export function guardCheck(st = running) {
   const lines = [...ssLines(['-t']), ...ssLines(['-u'])].filter(
     (l) => l.includes(`pid=${st.pid},`) || l.includes(`pid=${st.pid})`)
   );
-  const violations = [];
-  for (const line of lines) {
-    const endpoints = line.trim().split(/\s+/).filter((t) => /:\S+$/.test(t) && /:\d+$|:\*$/.test(t));
-    const [local, peer] = endpoints;
-    if (!local) continue;
-    if (!allowed.has(portOf(local))) violations.push(`local ${local}`);
-    if (peer && !['*', '0.0.0.0', '[::]', '::'].includes(addrOf(peer)) && peer !== '*') {
-      if (addrOf(peer) !== '127.0.0.1' || !allowed.has(portOf(peer))) violations.push(`peer ${peer}`);
-    }
-  }
+  const violations = findViolations(lines, allowed);
   if (violations.length) {
     throw new Error(`sim gateway guard: sockets outside test ports: ${[...new Set(violations)].join(', ')}`);
   }
   return lines.length;
+}
+
+/**
+ * Pure rule set, so it can be tested without running a gateway.
+ * - TCP LISTEN sockets must be on one of the gateway's own test ports.
+ * - Connected sockets must be loopback, and either the local port is ours (an inbound
+ *   client of one of our listeners) or the peer port is ours (an outbound call to a test service).
+ * - Unconnected UDP must be on our port or an ephemeral port (a normal send socket).
+ */
+export function findViolations(lines, allowed) {
+  const violations = [];
+  for (const line of lines) {
+    const fields = line.trim().split(/\s+/);
+    const state = fields[0];
+    const endpoints = fields.filter((t) => /:\S+$/.test(t) && /:\d+$|:\*$/.test(t));
+    const [local, peer] = endpoints;
+    if (!local) continue;
+    const localPort = portOf(local);
+    const connected = peer && peer !== '*' && !['0.0.0.0', '[::]', '::'].includes(addrOf(peer));
+    if (state === 'LISTEN') {
+      if (!allowed.has(localPort)) violations.push(`listen ${local}`);
+    } else if (connected) {
+      const loopback = addrOf(peer) === '127.0.0.1';
+      if (!loopback || !(allowed.has(localPort) || allowed.has(portOf(peer)))) {
+        violations.push(`peer ${peer}`);
+      }
+    } else if (!allowed.has(localPort) && !isEphemeral(localPort)) {
+      violations.push(`local ${local}`);
+    }
+  }
+  return violations;
 }
 
 async function waitReady(url, timeoutMs) {
