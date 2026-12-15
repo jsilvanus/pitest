@@ -18,17 +18,23 @@ jobs:
           fetch-depth: 1
 
       # The T0 packs and the sim launcher expect pigateway and pisim as siblings of this repo.
-      - name: Check out pigateway
+      # actions/checkout only writes inside the workspace, so check them out there and link them up.
+      - name: Check out pigateway and pisim
         uses: actions/checkout@v4
         with:
           repository: jsilvanus/pigateway
-          path: ../pigateway
+          path: pigateway
 
       - name: Check out pisim
         uses: actions/checkout@v4
         with:
           repository: jsilvanus/pisim
-          path: ../pisim
+          path: pisim
+
+      - name: Link siblings next to the workspace
+        run: |
+          ln -s "$GITHUB_WORKSPACE/pigateway" "$GITHUB_WORKSPACE/../pigateway"
+          ln -s "$GITHUB_WORKSPACE/pisim" "$GITHUB_WORKSPACE/../pisim"
 
       - name: Build pigateway (dist is not committed)
         working-directory: ../pigateway
