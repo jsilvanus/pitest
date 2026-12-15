@@ -104,3 +104,28 @@ Each phase merges on CI green and continues (drive forward), except T3/T4 runs w
 - Answers to section 9: (1) recording is OK; no cameras show congregation faces except in very special cases; a staff rehearsal is the first recording, to be done later by Juha. (2) Store on the Pi for test runs for now, move to S3 once Juha has configured it. Retention still to be set. (3) "Done" = coverage list (see section 4): every API operation, CLI command, event type and manifest entry has a test or a written reason it cannot be tested. Adopted by default. (4) Moot: the earlier "only piprogram/Canva" priority hold was dropped.
 - Video recording goes through the media relay (simple-media-relay "Simer", formerly web-radio-relay): record all RTMP there (copy-only, S3 recording, sidecar files), so pitest/pisim consume Simer recordings instead of building their own recorder. The pitest recorder then only needs the non-video sources (gateway event stream, pivoice/FreeD UDP, Hama audio).
 - NO IMPLEMENTATION until Juha has reviewed the plan in person. This thread only finishes the plan.
+
+## 11. Screen content: what reaches each projector (proposal, plan only)
+
+Goal: check that the right content reaches each Atlona output and each projector, not only that the apps sent the right commands. Projectors stay `untestable` for network control: nothing pings or queries them. Screen checks read pixels only.
+
+Two independent sources, so a fault in one does not hide a fault in the other:
+
+- **(a) Feed-side frame grabs (T1).** Frames that pigateway's program and matrix paths send to each Atlona output (MediaMTX paths, lower-res analysis copies), read without changing routing. Each test compares the grab with the expected frame for the current program or rundown state.
+- **(b) Wall-side capture (T2).** The PTZ cameras aimed at each projector wall capture the projected image. OCR for text (rundown lines, titles) and image comparison against a reference frame for video. Every camera move is T2: the test records the current preset, moves to the wall preset, captures, and restores the previous preset. The finalizer restores it on crash or Ctrl-C, the same as the pigateway restart guard.
+
+Rules:
+- Projectors are never pinged, powered, or queried. Only the captured pixels are read.
+- Brightness, keystone and projector scaling differ from the feed, so comparisons use a tolerance and a reference frame captured once during calibration (T2, Juha present).
+- Wall captures can show congregation members. Same privacy rule as section 5: frames are analysed in memory, only the pass/fail result and a hash are kept, no images are stored unless Juha decides otherwise.
+- No test sends a test pattern to a live output outside a T3 action with Juha's per-action confirmation. Audio is never produced (no TTS, no test tones), as in every tier.
+- Camera moves only run outside service windows and quiet windows, with Juha informed (T2).
+
+Coverage: each Atlona output and projector entry in the manifest changes from `untestable` to `screen: feed` (source a) and `screen: wall` (source b), with a reason where one source is not possible.
+
+Phase: a new P6b after the T2 packs, since it depends on T2 camera-move safety. Steps: (1) feed-side grabs for PiPGM and program, T1; (2) calibration reference frames per projector, T2, Juha present; (3) wall OCR and image checks, T2; (4) any test-pattern routing, T3.
+
+Open questions for Juha:
+1. Which PTZ camera covers which projector wall, and is each wall in a frame the congregation can see?
+2. Should wall captures be kept at all for debugging, or only pass/fail and a hash?
+3. Is a staff-only calibration run acceptable as the first wall capture, as with the recording decision in section 5?
