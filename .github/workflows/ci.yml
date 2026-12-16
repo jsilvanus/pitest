@@ -14,11 +14,38 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # The T0 packs and the sim launcher expect pigateway and pisim as siblings of this repo.
+      # actions/checkout only writes inside the workspace, so check them out there and link them up.
+      - name: Check out pigateway and pisim
+        uses: actions/checkout@v4
+        with:
+          repository: jsilvanus/pigateway
+          path: pigateway
+
+      - name: Check out pisim
+        uses: actions/checkout@v4
+        with:
+          repository: jsilvanus/pisim
+          path: pisim
+
+      - name: Link siblings next to the workspace
+        run: |
+          ln -s "$GITHUB_WORKSPACE/pigateway" "$GITHUB_WORKSPACE/../pigateway"
+          ln -s "$GITHUB_WORKSPACE/pisim" "$GITHUB_WORKSPACE/../pisim"
+
+      - name: Build pigateway (dist is not committed)
+        working-directory: ../pigateway
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm run build
 
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: npm
 
       - name: Install dependencies
         run: npm install
